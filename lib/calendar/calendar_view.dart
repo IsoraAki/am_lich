@@ -13,6 +13,69 @@ const _red = Color(0xFFAD5039);
 const _muted = Color(0xFF69747C);
 const _gold = Color(0xFF9B6B17);
 const _weekday = _ink;
+const _widgetChannel = MethodChannel('am_lich/widget');
+
+enum _BackgroundSettings { battery, appInfo }
+
+Future<void> _showBackgroundSettings(
+  BuildContext context, {
+  required _BackgroundSettings setting,
+  Map<String, bool?>? status,
+}) async {
+  status ??= await _widgetChannel.invokeMapMethod<String, bool?>(
+    'getWidgetPowerStatus',
+  );
+  if (!context.mounted) return;
+  final battery = setting == _BackgroundSettings.battery;
+  final currentStatus = battery
+      ? switch (status?['batteryOptimized']) {
+          true => 'Đang bật tối ưu pin.',
+          false => 'Đã tắt tối ưu pin.',
+          null => 'Chưa xác định được trạng thái tối ưu pin.',
+        }
+      : switch (status?['backgroundRestricted']) {
+          true => 'Android đang hạn chế chạy nền.',
+          false => 'Android không báo hạn chế chạy nền.',
+          null => 'Chưa xác định được trạng thái chạy nền.',
+        };
+  final instructions = battery
+      ? 'Chọn Âm Lịch → Không tối ưu hóa để widget có thể cập nhật ngày khi đóng ứng dụng.'
+      : 'Vào mục Pin và chọn Không hạn chế nếu có. Kiểm tra mục Tự khởi động trong cài đặt của máy.';
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      scrollable: true,
+      title: Text(
+        battery ? 'Tối ưu pin cho Âm Lịch' : 'Cho phép Âm Lịch chạy nền',
+      ),
+      content: Text('$currentStatus\n\n$instructions'),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Để sau'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: Text(battery ? 'Mở tối ưu pin' : 'Mở cài đặt chạy nền'),
+        ),
+      ],
+    ),
+  );
+  if (confirmed != true || !context.mounted) return;
+  final method = battery
+      ? 'openBatteryOptimizationSettings'
+      : 'openAppBackgroundSettings';
+  final opened = await _widgetChannel.invokeMethod<bool>(method);
+  if (opened != true && context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Hãy mở Cài đặt → Ứng dụng → Âm Lịch → Pin để cho phép chạy nền.',
+        ),
+      ),
+    );
+  }
+}
 
 Color _monthDayColor(DateTime date) =>
     date.weekday >= DateTime.saturday ? _red : _weekday;
@@ -86,16 +149,55 @@ class CalendarView extends StatefulWidget {
 
 class _CalendarViewState extends State<CalendarView>
     with WidgetsBindingObserver {
+  final _shownReminders = <_BackgroundSettings>{};
+  bool _checkingBackgroundSettings = false;
+
+  Future<void> _checkBackgroundSettings() async {
+    if (kIsWeb ||
+        defaultTargetPlatform != TargetPlatform.android ||
+        _checkingBackgroundSettings) {
+      return;
+    }
+    _checkingBackgroundSettings = true;
+    try {
+      final status = await _widgetChannel.invokeMapMethod<String, bool?>(
+        'getWidgetPowerStatus',
+      );
+      if (!mounted) return;
+      final pending = [
+        if (status?['batteryOptimized'] == true) _BackgroundSettings.battery,
+        if (status?['backgroundRestricted'] == true)
+          _BackgroundSettings.appInfo,
+      ];
+      for (final reminder in pending) {
+        if (_shownReminders.add(reminder)) {
+          await _showBackgroundSettings(
+            context,
+            setting: reminder,
+            status: status,
+          );
+          break;
+        }
+      }
+    } finally {
+      _checkingBackgroundSettings = false;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _checkBackgroundSettings();
+    });
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       context.read<CalendarCubit>().refreshToday();
+      _checkBackgroundSettings();
     }
   }
 
@@ -353,8 +455,9 @@ class _DayPage extends StatelessWidget {
         TextButton.icon(
           onPressed: () async {
             if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-              final requested = await const MethodChannel('am_lich/widget')
-                  .invokeMethod<bool>('requestPin');
+              final requested = await _widgetChannel.invokeMethod<bool>(
+                'requestPin',
+              );
               if (requested == true || !context.mounted) return;
             }
             if (!context.mounted) return;
@@ -396,6 +499,29 @@ class _DayPage extends StatelessWidget {
           icon: const Icon(Icons.widgets_outlined, size: 20),
           label: const Text('Thêm tiện ích màn hình chính'),
         ),
+        if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 8,
+            children: [
+              TextButton.icon(
+                onPressed: () => _showBackgroundSettings(
+                  context,
+                  setting: _BackgroundSettings.battery,
+                ),
+                icon: const Icon(Icons.battery_saver_outlined, size: 20),
+                label: const Text('Tối ưu pin'),
+              ),
+              TextButton.icon(
+                onPressed: () => _showBackgroundSettings(
+                  context,
+                  setting: _BackgroundSettings.appInfo,
+                ),
+                icon: const Icon(Icons.settings_outlined, size: 20),
+                label: const Text('Chạy nền'),
+              ),
+            ],
+          ),
         const SizedBox(height: 8),
         const Text(
           'Âm lịch Việt Nam · UTC+7\nHoàng đạo, hắc đạo theo lịch pháp truyền thống.',
