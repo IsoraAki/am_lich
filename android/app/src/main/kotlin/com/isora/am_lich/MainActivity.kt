@@ -37,7 +37,8 @@ class MainActivity : FlutterActivity() {
                         ))
                     }
                     "openBatteryOptimizationSettings" -> result.success(
-                        openSettings(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) ||
+                        openXiaomiBatterySettings() ||
+                            openSettings(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) ||
                             openSettings(appDetailsIntent())
                     )
                     "openAppBackgroundSettings" -> result.success(openSettings(appDetailsIntent()))
@@ -58,6 +59,18 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private fun openXiaomiBatterySettings(): Boolean {
+        if (!Build.MANUFACTURER.equals("Xiaomi", ignoreCase = true)) return false
+
+        return openSettings(Intent().apply {
+            setClassName(
+                "com.miui.securitycenter",
+                "com.miui.powercenter.legacypowerrank.PowerDetailActivity"
+            )
+            data = Uri.fromParts("package", packageName, null)
+        })
     }
 
     private fun appDetailsIntent() = Intent(

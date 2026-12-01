@@ -20,18 +20,14 @@ enum _BackgroundSettings { battery, appInfo }
 Future<void> _showBackgroundSettings(
   BuildContext context, {
   required _BackgroundSettings setting,
-  Map<String, bool?>? status,
+  required Map<String, bool?>? status,
 }) async {
-  status ??= await _widgetChannel.invokeMapMethod<String, bool?>(
-    'getWidgetPowerStatus',
-  );
-  if (!context.mounted) return;
   final battery = setting == _BackgroundSettings.battery;
   final currentStatus = battery
       ? switch (status?['batteryOptimized']) {
-          true => 'Đang bật tối ưu pin.',
-          false => 'Đã tắt tối ưu pin.',
-          null => 'Chưa xác định được trạng thái tối ưu pin.',
+          true => 'Android đang bật tối ưu pin.',
+          false => 'Android đã tắt tối ưu pin.',
+          null => 'Chưa xác định được trạng thái tối ưu pin của Android.',
         }
       : switch (status?['backgroundRestricted']) {
           true => 'Android đang hạn chế chạy nền.',
@@ -39,7 +35,9 @@ Future<void> _showBackgroundSettings(
           null => 'Chưa xác định được trạng thái chạy nền.',
         };
   final instructions = battery
-      ? 'Chọn Âm Lịch → Không tối ưu hóa để widget có thể cập nhật ngày khi đóng ứng dụng.'
+      ? 'Trong Chi tiết pin, chọn Không hạn chế. Nếu thấy danh sách ứng dụng, '
+            'chọn Âm Lịch rồi chọn Không tối ưu hóa. Cài đặt này giúp widget '
+            'cập nhật ngày khi đóng ứng dụng.'
       : 'Vào mục Pin và chọn Không hạn chế nếu có. Kiểm tra mục Tự khởi động trong cài đặt của máy.';
   final confirmed = await showDialog<bool>(
     context: context,
@@ -62,7 +60,14 @@ Future<void> _showBackgroundSettings(
     ),
   );
   if (confirmed != true || !context.mounted) return;
-  final method = battery
+  await _openBackgroundSettings(context, setting);
+}
+
+Future<void> _openBackgroundSettings(
+  BuildContext context,
+  _BackgroundSettings setting,
+) async {
+  final method = setting == _BackgroundSettings.battery
       ? 'openBatteryOptimizationSettings'
       : 'openAppBackgroundSettings';
   final opened = await _widgetChannel.invokeMethod<bool>(method);
@@ -163,7 +168,7 @@ class _CalendarViewState extends State<CalendarView>
       final status = await _widgetChannel.invokeMapMethod<String, bool?>(
         'getWidgetPowerStatus',
       );
-      if (!mounted) return;
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
       final pending = [
         if (status?['batteryOptimized'] == true) _BackgroundSettings.battery,
         if (status?['backgroundRestricted'] == true)
@@ -248,7 +253,20 @@ class _CalendarViewState extends State<CalendarView>
                       padding: const EdgeInsets.symmetric(horizontal: 14),
                     ),
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 4),
+                  IconButton(
+                    tooltip: 'Cài đặt',
+                    icon: const Icon(Icons.settings_outlined),
+                    onPressed: () => Navigator.of(context).push<void>(
+                      MaterialPageRoute(
+                        builder: (_) => InheritedTheme.captureAll(
+                          context,
+                          const _SettingsPage(),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
                 ],
               ),
               body: SafeArea(
@@ -451,77 +469,6 @@ class _DayPage extends StatelessWidget {
         ),
         const SizedBox(height: 28),
         const Divider(),
-        const SizedBox(height: 12),
-        TextButton.icon(
-          onPressed: () async {
-            if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-              final requested = await _widgetChannel.invokeMethod<bool>(
-                'requestPin',
-              );
-              if (requested == true || !context.mounted) return;
-            }
-            if (!context.mounted) return;
-            await showModalBottomSheet<void>(
-              context: context,
-              showDragHandle: true,
-              builder: (_) => const SafeArea(
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(24, 8, 24, 32),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Âm lịch trên màn hình chính',
-                        style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      SizedBox(height: 16),
-                      Text(
-                        'Android\nNhấn giữ màn hình chính → Tiện ích → Âm Lịch, rồi kéo tiện ích ra màn hình.',
-                      ),
-                      SizedBox(height: 16),
-                      Text(
-                        'iPhone\nNhấn giữ màn hình chính → Sửa → Thêm tiện ích → Âm Lịch.',
-                      ),
-                      SizedBox(height: 16),
-                      Text(
-                        'Widget tự hiển thị ngày hiện tại theo giờ Việt Nam. Chạm widget để mở ứng dụng.',
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            );
-          },
-          icon: const Icon(Icons.widgets_outlined, size: 20),
-          label: const Text('Thêm tiện ích màn hình chính'),
-        ),
-        if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
-          Wrap(
-            alignment: WrapAlignment.center,
-            spacing: 8,
-            children: [
-              TextButton.icon(
-                onPressed: () => _showBackgroundSettings(
-                  context,
-                  setting: _BackgroundSettings.battery,
-                ),
-                icon: const Icon(Icons.battery_saver_outlined, size: 20),
-                label: const Text('Tối ưu pin'),
-              ),
-              TextButton.icon(
-                onPressed: () => _showBackgroundSettings(
-                  context,
-                  setting: _BackgroundSettings.appInfo,
-                ),
-                icon: const Icon(Icons.settings_outlined, size: 20),
-                label: const Text('Chạy nền'),
-              ),
-            ],
-          ),
         const SizedBox(height: 8),
         const Text(
           'Âm lịch Việt Nam · UTC+7\nHoàng đạo, hắc đạo theo lịch pháp truyền thống.',
@@ -529,6 +476,108 @@ class _DayPage extends StatelessWidget {
           style: TextStyle(color: _muted, fontSize: 11),
         ),
       ],
+    );
+  }
+}
+
+class _SettingsPage extends StatelessWidget {
+  const _SettingsPage();
+
+  Future<void> _addWidget(BuildContext context) async {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      final requested = await _widgetChannel.invokeMethod<bool>('requestPin');
+      if (requested == true || !context.mounted) return;
+    }
+    if (!context.mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (_) => const SafeArea(
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(24, 8, 24, 32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Âm lịch trên màn hình chính',
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+              ),
+              SizedBox(height: 16),
+              Text(
+                'Android\nNhấn giữ màn hình chính → Tiện ích → Âm Lịch, rồi kéo tiện ích ra màn hình.',
+              ),
+              SizedBox(height: 16),
+              Text(
+                'iPhone\nNhấn giữ màn hình chính → Sửa → Thêm tiện ích → Âm Lịch.',
+              ),
+              SizedBox(height: 16),
+              Text(
+                'Widget tự hiển thị ngày hiện tại theo giờ Việt Nam. Chạm widget để mở ứng dụng.',
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final android = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+    final primary = Theme.of(context).colorScheme.primary;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Cài đặt')),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+              children: [
+                Card(
+                  margin: EdgeInsets.zero,
+                  child: Column(
+                    children: [
+                      ListTile(
+                        leading: const Icon(Icons.widgets_outlined),
+                        title: const Text('Thêm tiện ích màn hình chính'),
+                        trailing: const Icon(Icons.chevron_right),
+                        iconColor: primary,
+                        onTap: () => _addWidget(context),
+                      ),
+                      if (android) ...[
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: const Icon(Icons.battery_saver_outlined),
+                          title: const Text('Tối ưu pin'),
+                          trailing: const Icon(Icons.chevron_right),
+                          iconColor: primary,
+                          onTap: () => _openBackgroundSettings(
+                            context,
+                            _BackgroundSettings.battery,
+                          ),
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: const Icon(Icons.settings_outlined),
+                          title: const Text('Chạy nền'),
+                          trailing: const Icon(Icons.chevron_right),
+                          iconColor: primary,
+                          onTap: () => _openBackgroundSettings(
+                            context,
+                            _BackgroundSettings.appInfo,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

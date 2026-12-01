@@ -99,25 +99,61 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('calendar exposes separate battery and background dialogs', (
+  testWidgets('settings opens Android actions without confirmation dialogs', (
     tester,
   ) async {
+    final calls = <String>[];
+    var backgroundRestricted = false;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          calls.add(call.method);
+          if (call.method == 'openAppBackgroundSettings') {
+            backgroundRestricted = true;
+          }
+          return call.method == 'getWidgetPowerStatus'
+              ? {'backgroundRestricted': backgroundRestricted}
+              : true;
+        });
     await tester.pumpWidget(app());
     final battery = find.text('Tối ưu pin');
     final background = find.text('Chạy nền');
-    await tester.scrollUntilVisible(battery, 250);
+    final widget = find.text('Thêm tiện ích màn hình chính');
+    expect(battery, findsNothing);
+    expect(background, findsNothing);
+    expect(widget, findsNothing);
+
+    await tester.tap(find.text('Lịch tháng'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Sau'));
+    await tester.pumpAndSettle();
+    final monthTitle = find.text('Tháng 2 · 2024');
+    expect(monthTitle, findsOneWidget);
+
+    await tester.tap(find.byTooltip('Cài đặt'));
+    await tester.pumpAndSettle();
+    expect(find.text('Cài đặt'), findsOneWidget);
+    await tester.tap(widget);
+    await tester.pumpAndSettle();
+    expect(calls, contains('requestPin'));
+
     await tester.tap(battery);
     await tester.pumpAndSettle();
-    expect(find.text('Mở tối ưu pin'), findsOneWidget);
-    expect(find.text('Mở cài đặt chạy nền'), findsNothing);
-    await tester.tap(find.text('Để sau'));
-    await tester.pumpAndSettle();
+    expect(calls.last, 'openBatteryOptimizationSettings');
+    expect(find.byType(AlertDialog), findsNothing);
 
-    await tester.ensureVisible(background);
     await tester.tap(background);
     await tester.pumpAndSettle();
-    expect(find.text('Mở cài đặt chạy nền'), findsOneWidget);
-    expect(find.text('Mở tối ưu pin'), findsNothing);
+    expect(calls.last, 'openAppBackgroundSettings');
+    expect(find.byType(AlertDialog), findsNothing);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(monthTitle, findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -168,6 +204,10 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.tap(find.text('Lịch tháng'));
       await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.byTooltip('Cài đặt'));
+      await tester.pumpAndSettle();
+      expect(find.text('Thêm tiện ích màn hình chính'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     }
