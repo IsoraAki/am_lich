@@ -1,8 +1,7 @@
 import SwiftUI
 import WidgetKit
 
-// Keep the palette and daily shuffle aligned with calendar_colors.dart.
-private let dayColors: [UInt32] = [0x2C6E68, 0x4D5F9E, 0x92516E, 0xAD5039, 0x527448, 0x715690]
+private let widgetAccent = Color(red: 173.0 / 255, green: 80.0 / 255, blue: 57.0 / 255)
 
 private struct LunarEntry: TimelineEntry {
     let date: Date
@@ -10,17 +9,10 @@ private struct LunarEntry: TimelineEntry {
     let month: Int
     let leap: Bool
     let auspicious: Bool
-    let solarLabel: String
-    let colorIndex: Int
-
-    var accent: Color {
-        let hex = dayColors[colorIndex]
-        return Color(
-            red: Double((hex >> 16) & 255) / 255,
-            green: Double((hex >> 8) & 255) / 255,
-            blue: Double(hex & 255) / 255
-        )
-    }
+    let weekday: String
+    let solarDay: Int
+    let solarMonth: Int
+    let solarYear: Int
 }
 
 private struct LunarProvider: TimelineProvider {
@@ -50,13 +42,11 @@ private struct LunarProvider: TimelineProvider {
         let branch = (epochDay + 2440589) % 12
         let spirit = ((branch - 2 * (month - 1)) % 12 + 12) % 12
         let weekdays = ["Chủ nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"]
-        let label = "\(weekdays[parts.weekday! - 1]) · \(parts.day!)/\(parts.month!)/\(parts.year!)"
-        let shuffle = (epochDay * 37) ^ (epochDay >> 3) ^ (epochDay >> 5)
-        let colorIndex = ((shuffle % dayColors.count) + dayColors.count) % dayColors.count
         return LunarEntry(
             date: date, day: day, month: month, leap: row?[2] == 1,
-            auspicious: [0, 1, 4, 5, 7, 10].contains(spirit), solarLabel: label,
-            colorIndex: colorIndex
+            auspicious: [0, 1, 4, 5, 7, 10].contains(spirit),
+            weekday: weekdays[parts.weekday! - 1],
+            solarDay: parts.day!, solarMonth: parts.month!, solarYear: parts.year!
         )
     }
 
@@ -80,28 +70,51 @@ private struct LunarWidgetView: View {
     let entry: LunarEntry
 
     var body: some View {
-        VStack(spacing: 4) {
-            Text("ÂM LỊCH")
-                .font(.system(size: 10, weight: .medium))
-                .tracking(2)
-                .opacity(0.9)
-            Text(entry.day == 0 ? "—" : String(format: "%02d", entry.day))
-                .font(.system(size: 64, weight: .semibold, design: .rounded))
-                .minimumScaleFactor(0.5)
-            Text(entry.day == 0 ? "Hỗ trợ 1900–2199" : "Tháng \(entry.month)\(entry.leap ? " nhuận" : "")")
-                .font(.system(size: 13, weight: .medium))
-            Text(entry.auspicious ? "Hoàng đạo" : "Hắc đạo")
-                .font(.system(size: 10))
-                .opacity(0.9)
-            Text(entry.solarLabel)
-                .font(.system(size: 9))
+        VStack(spacing: 6) {
+            Text(entry.weekday)
+                .font(.system(size: 13, weight: .semibold))
                 .lineLimit(1)
-                .minimumScaleFactor(0.6)
-                .opacity(0.9)
+                .minimumScaleFactor(0.75)
+
+            HStack(spacing: 6) {
+                VStack(spacing: 1) {
+                    Text("Âm lịch")
+                        .font(.system(size: 10, weight: .medium))
+                    Text(entry.day == 0 ? "—" : String(format: "%02d", entry.day))
+                        .font(.system(size: 44, weight: .semibold, design: .rounded))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.55)
+                    Text(entry.day == 0 ? "1900–2199" : "Tháng \(entry.month)\(entry.leap ? " nhuận" : "")")
+                        .font(.system(size: 11, weight: .medium))
+                    if entry.day > 0 {
+                        Text(entry.auspicious ? "Hoàng đạo" : "Hắc đạo")
+                            .font(.system(size: 10))
+                    }
+                }
+                .frame(maxWidth: .infinity)
+
+                VStack(spacing: 1) {
+                    Text("Dương lịch")
+                        .font(.system(size: 10, weight: .medium))
+                    Text(String(format: "%02d", entry.solarDay))
+                        .font(.system(size: 44, weight: .semibold, design: .rounded))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.55)
+                    Text("Tháng \(entry.solarMonth)")
+                        .font(.system(size: 11, weight: .medium))
+                    Text(String(entry.solarYear))
+                        .font(.system(size: 10))
+                }
+                .padding(.horizontal, 4)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .foregroundStyle(Color(red: 0.15, green: 0.19, blue: 0.22))
+                .background(.white, in: ContainerRelativeShape())
+            }
+            .multilineTextAlignment(.center)
         }
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .containerBackground(entry.accent, for: .widget)
+        .containerBackground(widgetAccent, for: .widget)
         .widgetURL(URL(string: "amlich://today"))
     }
 }

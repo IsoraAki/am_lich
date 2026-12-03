@@ -38,14 +38,6 @@ class LunarWidgetProvider : AppWidgetProvider() {
             lines.map { row -> row.split(",").map(String::toLong) }
                 .lastOrNull { row -> row[0] <= epochDay }
         }
-        // Same stable daily shuffle as calendar_colors.dart and the iOS widget.
-        val backgrounds = intArrayOf(
-            R.drawable.widget_background, R.drawable.widget_indigo,
-            R.drawable.widget_berry, R.drawable.widget_terracotta,
-            R.drawable.widget_moss, R.drawable.widget_plum
-        )
-        val shuffled = (epochDay * 37) xor (epochDay shr 3) xor (epochDay shr 5)
-        val colorIndex = Math.floorMod(shuffled, backgrounds.size.toLong()).toInt()
         var dayText = "—"
         var monthText = "Hỗ trợ năm 1900–2199"
         var compactMonthText = monthText
@@ -58,32 +50,47 @@ class LunarWidgetProvider : AppWidgetProvider() {
             val kind = if (spirit in setOf(0, 1, 4, 5, 7, 10)) "Hoàng đạo" else "Hắc đạo"
             val label = "Tháng $lunarMonth${if (month[2] == 1L) " nhuận" else ""}"
             dayText = lunarDay.toString().padStart(2, '0')
-            monthText = "$label âm lịch · $kind"
-            compactMonthText = "$label · $kind"
-            narrowMonthText = label
+            monthText = "Âm lịch\n$label\n$kind"
+            compactMonthText = "Âm · $label"
+            narrowMonthText = "Âm · T$lunarMonth${if (month[2] == 1L) "N" else ""}"
         }
         val weekdays = listOf("Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ nhật")
         val shortSolarDate = "${today.dayOfMonth}/${today.monthValue}"
+        val solarDay = today.dayOfMonth.toString().padStart(2, '0')
+        val solarMonth = today.monthValue
         val solarDate = "$shortSolarDate/${today.year}"
-        val solarText = "${weekdays[today.dayOfWeek.value - 1]} · $solarDate"
+        val weekday = weekdays[today.dayOfWeek.value - 1]
         val launch = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val pending = PendingIntent.getActivity(
             context, 0, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        fun render(layout: Int, monthLabel: String, dateLabel: String) =
+        fun render(layout: Int, monthLabel: String, solarMonthLabel: String) =
             RemoteViews(context.packageName, layout).apply {
-                setInt(R.id.widget_root, "setBackgroundResource", backgrounds[colorIndex])
+                setInt(R.id.widget_root, "setBackgroundResource", R.drawable.widget_background)
                 setTextViewText(R.id.lunar_day, dayText)
                 setTextViewText(R.id.lunar_month, monthLabel)
-                setTextViewText(R.id.solar_date, dateLabel)
+                setTextViewText(R.id.solar_day, solarDay)
+                setTextViewText(R.id.solar_month, solarMonthLabel)
+                if (layout == R.layout.lunar_widget) {
+                    setTextViewText(R.id.widget_weekday, weekday)
+                }
+                setContentDescription(
+                    R.id.widget_root, "$weekday, $dayText $monthText, dương lịch $solarDate"
+                )
                 setOnClickPendingIntent(R.id.widget_root, pending)
             }
 
-        val narrow = render(R.layout.lunar_widget_compact, narrowMonthText, "DL $shortSolarDate")
-        val compact = render(R.layout.lunar_widget_compact, compactMonthText, solarDate)
-        val regular = render(R.layout.lunar_widget, monthText, solarText)
+        val narrow = render(
+            R.layout.lunar_widget_compact, narrowMonthText, "Dương · T$solarMonth"
+        )
+        val compact = render(
+            R.layout.lunar_widget_compact, compactMonthText, "Dương · Tháng $solarMonth"
+        )
+        val regular = render(
+            R.layout.lunar_widget, monthText, "Dương lịch\nTháng $solarMonth\n${today.year}"
+        )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val responsive = RemoteViews(mapOf(
                 SizeF(90f, 48f) to narrow,

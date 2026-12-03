@@ -1,3 +1,5 @@
+import 'dart:ui' show SemanticsAction;
+
 import 'package:am_lich/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -162,14 +164,71 @@ void main() {
   ) async {
     await tester.pumpWidget(app());
     expect(find.text('01'), findsOneWidget);
-    expect(find.text('THÁNG 1 · 2024'), findsOneWidget);
+    expect(find.text('Tháng 1 âm lịch · 2024'), findsOneWidget);
+    final daySheet = find
+        .ancestor(of: find.text('01'), matching: find.byType(Material))
+        .first;
+    expect(
+      find.descendant(of: daySheet, matching: find.text('10/02/2024')),
+      findsNothing,
+    );
     expect(find.text('10/02/2024'), findsOneWidget);
     expect(find.text('Mùng 1 Tết Nguyên đán'), findsOneWidget);
+
+    Color dayHeaderColor(String weekday) => tester
+        .widget<ColoredBox>(
+          find
+              .ancestor(
+                of: find.text(weekday),
+                matching: find.byType(ColoredBox),
+              )
+              .first,
+        )
+        .color;
+
+    const restDayColor = Color(0xFFAD5039);
+    expect(dayHeaderColor('Thứ Bảy'), restDayColor);
+    await tester.tap(find.byTooltip('Sau'));
+    await tester.pumpAndSettle();
+    expect(dayHeaderColor('Chủ nhật'), restDayColor);
+    await tester.tap(find.byTooltip('Sau'));
+    await tester.pumpAndSettle();
+    expect(dayHeaderColor('Thứ Hai'), restDayColor);
+    await tester.tap(find.byTooltip('Sau'));
+    await tester.pumpAndSettle();
+    expect(dayHeaderColor('Thứ Ba'), const Color(0xFF606B73));
+    await tester.tap(find.widgetWithText(TextButton, 'Hôm nay'));
+    await tester.pumpAndSettle();
 
     await tester.tap(find.text('Lịch tháng'));
     await tester.pumpAndSettle();
     expect(find.text('Tháng 1 · 2024'), findsOneWidget);
     expect(find.byIcon(Icons.flag_rounded), findsAtLeastNWidgets(2));
+    expect(find.text('10/\u200B2'), findsOneWidget);
+
+    final secondDay = find.bySemanticsLabel(
+      RegExp(r'^11/02/2024, âm lịch 2/1'),
+    );
+    final semantics = tester.ensureSemantics();
+    await tester.pump();
+    final node = tester.getSemantics(secondDay);
+    expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+    await tester.tap(secondDay);
+    semantics.dispose();
+    await tester.pumpAndSettle();
+    final selectedSolarDate = find.text('11/02/2024');
+    await tester.scrollUntilVisible(
+      selectedSolarDate,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('2/1'), findsOneWidget);
+    expect(find.text('Mùng 2 Tết Nguyên đán'), findsOneWidget);
+    await tester.tap(selectedSolarDate);
+    await tester.pumpAndSettle();
+    expect(find.text('11/02/2024'), findsOneWidget);
+    await tester.tap(find.text('Lịch tháng'));
+    await tester.pumpAndSettle();
 
     await tester.tap(find.text('Dương lịch'));
     await tester.pumpAndSettle();
@@ -196,7 +255,7 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       await tester.pumpWidget(
         MediaQuery(
-          data: const MediaQueryData(textScaler: TextScaler.linear(1.5)),
+          data: const MediaQueryData(textScaler: TextScaler.linear(2)),
           child: app(),
         ),
       );
@@ -204,6 +263,11 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.tap(find.text('Lịch tháng'));
       await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('10/02/2024'),
+        240,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(tester.takeException(), isNull);
       await tester.tap(find.byTooltip('Cài đặt'));
       await tester.pumpAndSettle();
