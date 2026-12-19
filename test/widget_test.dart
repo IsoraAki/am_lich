@@ -1,9 +1,9 @@
 import 'dart:ui' show SemanticsAction;
 
 import 'package:am_lich/main.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() {
   const channel = MethodChannel('am_lich/widget');
@@ -36,6 +36,7 @@ void main() {
           }
           return call.method == 'getWidgetPowerStatus'
               ? {
+                  'hasWidget': true,
                   'batteryOptimized': batteryOptimized,
                   'backgroundRestricted': true,
                 }
@@ -71,7 +72,11 @@ void main() {
         .setMockMethodCallHandler(channel, (call) async {
           calls.add(call.method);
           return call.method == 'getWidgetPowerStatus'
-              ? {'batteryOptimized': false, 'backgroundRestricted': true}
+              ? {
+                  'hasWidget': true,
+                  'batteryOptimized': false,
+                  'backgroundRestricted': true,
+                }
               : true;
         });
     await tester.pumpWidget(app());
@@ -79,7 +84,11 @@ void main() {
     expect(find.text('Mở tối ưu pin'), findsNothing);
     await tester.tap(find.text('Mở cài đặt chạy nền'));
     await tester.pumpAndSettle();
-    expect(calls, ['getWidgetPowerStatus', 'openAppBackgroundSettings']);
+    expect(calls, [
+      'getWidgetPowerStatus',
+      'getWidgetPowerStatus',
+      'openAppBackgroundSettings',
+    ]);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -89,7 +98,11 @@ void main() {
         .setMockMethodCallHandler(channel, (call) async {
           calls.add(call.method);
           return call.method == 'getWidgetPowerStatus'
-              ? {'batteryOptimized': true, 'backgroundRestricted': false}
+              ? {
+                  'hasWidget': true,
+                  'batteryOptimized': true,
+                  'backgroundRestricted': false,
+                }
               : true;
         });
     await tester.pumpWidget(app());
@@ -101,19 +114,55 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('settings opens Android actions without confirmation dialogs', (
+  testWidgets(
+    'unknown or exempt battery status does not open settings automatically',
+    (tester) async {
+      final calls = <String>[];
+      bool? batteryOptimized;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            calls.add(call.method);
+            return call.method == 'getWidgetPowerStatus'
+                ? {'hasWidget': true, 'batteryOptimized': batteryOptimized}
+                : true;
+          });
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+
+      await tester.tap(find.byTooltip('Cài đặt'));
+      await tester.pumpAndSettle();
+      batteryOptimized = false;
+      await tester.tap(find.text('Tối ưu pin'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Android đã miễn tối ưu pin cho Âm Lịch.'),
+        findsOneWidget,
+      );
+      expect(calls, isNot(contains('openBatteryOptimizationSettings')));
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('background status dialog stays open until dismissed', (
     tester,
   ) async {
     final calls = <String>[];
     var backgroundRestricted = false;
+    var manufacturer = 'asus';
+    Object? backgroundArguments;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
           calls.add(call.method);
           if (call.method == 'openAppBackgroundSettings') {
+            backgroundArguments = call.arguments;
             backgroundRestricted = true;
           }
           return call.method == 'getWidgetPowerStatus'
-              ? {'backgroundRestricted': backgroundRestricted}
+              ? {
+                  'backgroundRestricted': backgroundRestricted,
+                  'manufacturer': manufacturer,
+                }
               : true;
         });
     await tester.pumpWidget(app());
@@ -145,7 +194,33 @@ void main() {
 
     await tester.tap(background);
     await tester.pumpAndSettle();
+    expect(find.textContaining('Mức sử dụng pin của ứng dụng'), findsOneWidget);
+    expect(
+      find.textContaining('Cho phép sử dụng ở chế độ nền'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Android không báo hạn chế chạy nền cho Âm Lịch.'),
+      findsNothing,
+    );
+    expect(calls, isNot(contains('openAppBackgroundSettings')));
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+    await tester.pump(const Duration(seconds: 10));
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.tap(find.text('Đóng'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(calls, isNot(contains('openAppBackgroundSettings')));
+
+    manufacturer = 'xiaomi';
+    await tester.tap(background);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Không hạn chế'), findsOneWidget);
+    await tester.tap(find.text('Mở cài đặt chạy nền'));
+    await tester.pumpAndSettle();
     expect(calls.last, 'openAppBackgroundSettings');
+    expect(backgroundArguments, isNull);
     expect(find.byType(AlertDialog), findsNothing);
 
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
@@ -156,6 +231,42 @@ void main() {
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
     expect(monthTitle, findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('widget instructions stay available when the launcher fails', (
+    tester,
+  ) async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          throw PlatformException(code: 'launcher_unavailable');
+        });
+    tester.view.physicalSize = const Size(320, 568);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+        child: app(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byTooltip('Cài đặt'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Thêm tiện ích màn hình chính'));
+    await tester.pumpAndSettle();
+    expect(find.text('Âm lịch trên màn hình chính'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.textContaining('Chạm widget để mở ứng dụng'),
+      160,
+      scrollable: find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
 

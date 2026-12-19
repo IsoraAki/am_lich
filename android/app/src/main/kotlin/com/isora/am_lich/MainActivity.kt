@@ -26,13 +26,24 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "getWidgetPowerStatus" -> {
                         val power = getSystemService(PowerManager::class.java)
+                        val batteryOptimized = if (isXiaomi) {
+                            // Android's Doze status does not report Xiaomi's per-app setting.
+                            null
+                        } else {
+                            !power.isIgnoringBatteryOptimizations(packageName)
+                        }
+                        val widgets = AppWidgetManager.getInstance(this).getAppWidgetIds(
+                            ComponentName(this, LunarWidgetProvider::class.java)
+                        )
                         val backgroundRestricted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                             getSystemService(ActivityManager::class.java).isBackgroundRestricted
                         } else {
                             null
                         }
                         result.success(mapOf(
-                            "batteryOptimized" to !power.isIgnoringBatteryOptimizations(packageName),
+                            "batteryOptimized" to batteryOptimized,
+                            "hasWidget" to widgets.isNotEmpty(),
+                            "manufacturer" to Build.MANUFACTURER.lowercase(),
                             "backgroundRestricted" to backgroundRestricted
                         ))
                     }
@@ -41,17 +52,21 @@ class MainActivity : FlutterActivity() {
                             openSettings(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) ||
                             openSettings(appDetailsIntent())
                     )
-                    "openAppBackgroundSettings" -> result.success(openSettings(appDetailsIntent()))
+                    "openAppBackgroundSettings" -> result.success(
+                        openXiaomiBatterySettings() ||
+                            openSettings(appDetailsIntent())
+                    )
                     "requestPin" -> {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                             val manager = AppWidgetManager.getInstance(this)
-                            val supported = manager.isRequestPinAppWidgetSupported
-                            if (supported) {
-                                manager.requestPinAppWidget(
+                            val requested = try {
+                                manager.isRequestPinAppWidgetSupported && manager.requestPinAppWidget(
                                     ComponentName(this, LunarWidgetProvider::class.java), null, null
                                 )
+                            } catch (_: IllegalStateException) {
+                                false
                             }
-                            result.success(supported)
+                            result.success(requested)
                         } else {
                             result.success(false)
                         }
@@ -61,9 +76,11 @@ class MainActivity : FlutterActivity() {
             }
     }
 
-    private fun openXiaomiBatterySettings(): Boolean {
-        if (!Build.MANUFACTURER.equals("Xiaomi", ignoreCase = true)) return false
+    private val isXiaomi: Boolean
+        get() = Build.MANUFACTURER.equals("Xiaomi", ignoreCase = true)
 
+    private fun openXiaomiBatterySettings(): Boolean {
+        if (!isXiaomi) return false
         return openSettings(Intent().apply {
             setClassName(
                 "com.miui.securitycenter",

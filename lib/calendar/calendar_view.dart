@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'calendar_cubit.dart';
 import 'calendar_day.dart';
@@ -14,30 +14,48 @@ const _gold = Color(0xFF956615);
 const _weekday = _ink;
 const _widgetChannel = MethodChannel('am_lich/widget');
 
+Future<T?> _invokeWidget<T>(String method, [Object? arguments]) async {
+  try {
+    return await _widgetChannel.invokeMethod<T>(method, arguments);
+  } on MissingPluginException {
+    return null;
+  } on PlatformException {
+    return null;
+  }
+}
+
 enum _BackgroundSettings { battery, appInfo }
+
+String _backgroundInstructions(Object? manufacturer) => switch (manufacturer) {
+  'asus' =>
+    'Trong Thông tin ứng dụng, mở Mức sử dụng pin của ứng dụng để kiểm tra '
+        'công tắc Cho phép sử dụng ở chế độ nền.',
+  'xiaomi' => 'Trong Chi tiết pin của Âm Lịch, kiểm tra mục Không hạn chế.',
+  _ => 'Trong Thông tin ứng dụng của Âm Lịch, mở mục Pin để kiểm tra chạy nền.',
+};
 
 Future<void> _showBackgroundSettings(
   BuildContext context, {
   required _BackgroundSettings setting,
-  required Map<String, bool?>? status,
+  required Map<Object?, Object?>? status,
 }) async {
   final battery = setting == _BackgroundSettings.battery;
   final currentStatus = battery
       ? switch (status?['batteryOptimized']) {
           true => 'Android đang bật tối ưu pin.',
           false => 'Android đã tắt tối ưu pin.',
-          null => 'Chưa xác định được trạng thái tối ưu pin của Android.',
+          _ => 'Chưa xác định được trạng thái tối ưu pin của Android.',
         }
       : switch (status?['backgroundRestricted']) {
           true => 'Android đang hạn chế chạy nền.',
           false => 'Android không báo hạn chế chạy nền.',
-          null => 'Chưa xác định được trạng thái chạy nền.',
+          _ => 'Chưa xác định được trạng thái chạy nền.',
         };
   final instructions = battery
       ? 'Trong Chi tiết pin, chọn Không hạn chế. Nếu thấy danh sách ứng dụng, '
             'chọn Âm Lịch rồi chọn Không tối ưu hóa. Cài đặt này giúp widget '
             'cập nhật ngày khi đóng ứng dụng.'
-      : 'Vào mục Pin và chọn Không hạn chế nếu có. Kiểm tra mục Tự khởi động trong cài đặt của máy.';
+      : _backgroundInstructions(status?['manufacturer']);
   final confirmed = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
@@ -66,10 +84,55 @@ Future<void> _openBackgroundSettings(
   BuildContext context,
   _BackgroundSettings setting,
 ) async {
+  final status = await _invokeWidget<Map<Object?, Object?>>(
+    'getWidgetPowerStatus',
+  );
+  if (!context.mounted) return;
+  final battery = setting == _BackgroundSettings.battery;
+  if (battery && status?['batteryOptimized'] == false) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Android đã miễn tối ưu pin cho Âm Lịch.')),
+    );
+    return;
+  }
+  if (!battery && status?['backgroundRestricted'] == false) {
+    final openSettings = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const Text('Chạy nền'),
+        content: Text(
+          'Android không báo hạn chế chạy nền.\n\n'
+          '${_backgroundInstructions(status?['manufacturer'])}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Đóng'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Mở cài đặt chạy nền'),
+          ),
+        ],
+      ),
+    );
+    if (openSettings == true && context.mounted) {
+      await _launchBackgroundSettings(context, setting);
+    }
+    return;
+  }
+  await _launchBackgroundSettings(context, setting);
+}
+
+Future<void> _launchBackgroundSettings(
+  BuildContext context,
+  _BackgroundSettings setting,
+) async {
   final method = setting == _BackgroundSettings.battery
       ? 'openBatteryOptimizationSettings'
       : 'openAppBackgroundSettings';
-  final opened = await _widgetChannel.invokeMethod<bool>(method);
+  final opened = await _invokeWidget<bool>(method);
   if (opened != true && context.mounted) {
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
@@ -163,10 +226,14 @@ class _CalendarViewState extends State<CalendarView>
     }
     _checkingBackgroundSettings = true;
     try {
-      final status = await _widgetChannel.invokeMapMethod<String, bool?>(
+      final status = await _invokeWidget<Map<Object?, Object?>>(
         'getWidgetPowerStatus',
       );
-      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      if (!mounted ||
+          status?['hasWidget'] != true ||
+          ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
       final pending = [
         if (status?['batteryOptimized'] == true) _BackgroundSettings.battery,
         if (status?['backgroundRestricted'] == true)
@@ -489,7 +556,7 @@ class _SettingsPage extends StatelessWidget {
 
   Future<void> _addWidget(BuildContext context) async {
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-      final requested = await _widgetChannel.invokeMethod<bool>('requestPin');
+      final requested = await _invokeWidget<bool>('requestPin');
       if (requested == true || !context.mounted) return;
     }
     if (!context.mounted) return;
@@ -497,7 +564,7 @@ class _SettingsPage extends StatelessWidget {
       context: context,
       showDragHandle: true,
       builder: (_) => const SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(24, 8, 24, 32),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -720,7 +787,7 @@ class _MonthPage extends StatelessWidget {
             previous: start.isAfter(CalendarCubit.firstDay)
                 ? () => cubit.changeMonth(-1)
                 : null,
-            next: end.isBefore(CalendarCubit.lastDay)
+            next: !end.isAfter(CalendarCubit.lastDay)
                 ? () => cubit.changeMonth(1)
                 : null,
             foreground: Colors.white,
